@@ -80,79 +80,17 @@ jobs:
           rm -rf project_raw project.zip
           mkdir -p project_raw
 
-          echo "📥 Mengunduh arsip proyek..."
-          CURL_HEADERS=(--retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 600 -L)
           if [[ "$ZIP_URL" == *"api.github.com"* ]]; then
-            CURL_HEADERS+=( -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json, application/octet-stream" )
+            curl -fL --retry 3 --retry-delay 5 \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/octet-stream" \
+              -o project.zip "$ZIP_URL"
+          else
+            curl -fL --retry 3 --retry-delay 5 -o project.zip "$ZIP_URL"
           fi
 
-          CURL_META=$(curl "${CURL_HEADERS[@]}" -sS -D project.headers -o project.zip             -w "%{http_code}|%{content_type}|%{url_effective}" "$ZIP_URL") || {
-            echo "::error::Download gagal pada tingkat koneksi. Periksa ZIP_URL dan akses jaringan."
-            exit 1
-          }
-          HTTP_CODE="${CURL_META%%|*}"
-          META_REST="${CURL_META#*|}"
-          CONTENT_TYPE="${META_REST%%|*}"
-          EFFECTIVE_URL="${META_REST#*|}"
-          echo "HTTP status: $HTTP_CODE"
-          echo "Content-Type: $CONTENT_TYPE"
-          echo "Final URL: $EFFECTIVE_URL"
-          if [[ ! "$HTTP_CODE" =~ ^2[0-9][0-9]$ ]]; then
-            echo "::error::Server mengembalikan HTTP $HTTP_CODE."
-            exit 1
-          fi
-          if [ ! -s project.zip ]; then
-            echo "::error::File hasil download kosong."
-            exit 1
-          fi
           ls -lh project.zip
-
-          python3 - <<'PYZIP'
-          import os, sys, zipfile, binascii
-          path = 'project.zip'
-          if not zipfile.is_zipfile(path):
-              with open(path, 'rb') as f:
-                  raw = f.read(1024)
-              sample = raw.decode('utf-8', errors='replace')
-              print('Diagnostik file unduhan:')
-              print('  Ukuran:', os.path.getsize(path), 'bytes')
-              print('  32 byte pertama (hex):', binascii.hexlify(raw[:32]).decode())
-              print('  Cuplikan awal:', repr(sample[:240]))
-              if sample.lstrip().startswith(('{', '[')):
-                  print('Respons server berupa JSON/API, bukan ZIP.')
-              elif '<html' in sample.lower() or '<!doctype html' in sample.lower():
-                  print('Respons server berupa HTML, kemungkinan halaman login/error.')
-              elif raw.startswith(b'PK'):
-                  print('File diawali signature PK, tetapi struktur ZIP/central directory tidak valid; arsip mungkin rusak atau terpotong.')
-              else:
-                  print('File bukan ZIP standar. Periksa aset Release yang menjadi sumber ZIP_URL.')
-              print('Header respons HTTP:')
-              try:
-                  with open('project.headers', encoding='utf-8', errors='replace') as h:
-                      print(h.read()[-4000:])
-              except OSError:
-                  pass
-              sys.exit(1)
-          try:
-              with zipfile.ZipFile(path) as archive:
-                  bad = archive.testzip()
-                  if bad:
-                      print('Arsip rusak pada entri:', bad)
-                      sys.exit(1)
-                  if not archive.namelist():
-                      print('Arsip ZIP kosong.')
-                      sys.exit(1)
-          except (zipfile.BadZipFile, OSError) as exc:
-              print('Arsip ZIP tidak dapat dibaca:', str(exc))
-              sys.exit(1)
-          print('✅ Format ZIP dan integritas arsip valid.')
-          PYZIP
-
           unzip -q project.zip -d project_raw
-          if [ -z "$(find project_raw -mindepth 1 -print -quit)" ]; then
-            echo "::error::Ekstraksi selesai tetapi folder proyek kosong."
-            exit 1
-          fi
 
           echo "=== Struktur root project_raw ==="
           find project_raw -maxdepth 3 -type d | head -50
